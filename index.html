@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a12">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>GLYPHFORGE — a pixel crafting puzzle</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%230a0a12'/><rect x='6' y='2' width='4' height='4' fill='%23FFA300'/><rect x='4' y='6' width='8' height='6' fill='%23FFEC27'/><rect x='6' y='12' width='4' height='2' fill='%23AB5236'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header>
+    <div id="levelName">GLYPHFORGE</div>
+    <div class="stats">
+      <span class="stat"><span class="statLabel">MOVES</span><span id="moves">0</span></span>
+      <span class="stat"><span class="statLabel">SCORE</span><span id="score">0</span></span>
+    </div>
+  </header>
+
+  <div id="goals"></div>
+
+  <div id="stage">
+    <canvas id="board"></canvas>
+  </div>
+
+  <div id="toast"></div>
+
+  <nav>
+    <button id="btnBook" type="button">TOME</button>
+    <button id="btnStir" type="button">STIR&nbsp;-1</button>
+    <button id="btnSmash" type="button">SMASH&nbsp;-1</button>
+  </nav>
+
+  <div id="grimoire" class="hidden">
+    <div class="sheet">
+      <h2>THE GRIMOIRE</h2>
+      <div id="recipeList"></div>
+      <button id="btnCloseBook" type="button">CLOSE</button>
+    </div>
+  </div>
+
+  <div id="overlay">
+    <div id="overlayContent"></div>
+  </div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
