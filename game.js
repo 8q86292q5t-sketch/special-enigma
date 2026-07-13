@@ -336,8 +336,8 @@ const SFX = {
       tone(base[i], 0.1, { type: 'square', vol: 0.11, when: i * 0.06 });
     if (tier >= 3) tone(1568, 0.35, { type: 'triangle', vol: 0.12, when: 0.28 });
   },
-  smash() { tone(200, 0.08, { type: 'sawtooth', vol: 0.12, slide: -140 }); tone(90, 0.12, { type: 'square', vol: 0.1, when: 0.03 }); },
-  stir() { for (let i = 0; i < 5; i++) tone(300 + Math.random() * 500, 0.05, { type: 'triangle', vol: 0.06, when: i * 0.04 }); },
+  swap() { tone(420, 0.05, { type: 'triangle', vol: 0.09 }); tone(560, 0.06, { type: 'triangle', vol: 0.08, when: 0.05 }); },
+  ascend() { tone(392, 0.5, { type: 'triangle', vol: 0.1, slide: 900 }); [1046, 1318, 1568].forEach((f, i) => tone(f, 0.12, { type: 'square', vol: 0.07, when: 0.25 + i * 0.09 })); },
   land() { tone(160, 0.04, { type: 'square', vol: 0.03 }); },
   win() { [523, 659, 784, 1046, 784, 1046, 1318].forEach((f, i) => tone(f, 0.13, { type: 'square', vol: 0.1, when: i * 0.11 })); },
   lose() { [392, 330, 262, 196].forEach((f, i) => tone(f, 0.2, { type: 'square', vol: 0.1, when: i * 0.16 })); },
@@ -368,9 +368,10 @@ let path = [];                // [{r,c}]
 let dragging = false;
 let matchedRecipe = null;     // recipe matching current path, if any
 let pathViable = true;        // current path is a sub-multiset of some recipe
-let smashMode = false;
-let pending = null;           // fuse in flight: {r,c,out,timer,recipe}
+let swapReady = false;        // path is 2 mismatched tiles -> release to swap
+let pending = null;           // fuse in flight: {r,c,out,timer,rows}
 let flyers = [];              // ingredient sprites flying to the fuse target
+let ascenders = [];           // tier-3 items lifting off the board
 let particles = [];
 let floaters = [];            // floating score texts
 let shake = 0;
@@ -598,9 +599,8 @@ function startLevel(i) {
   combo = 0;
   goalProgress = {};
   if (level.goals) for (const k of Object.keys(level.goals)) goalProgress[k] = 0;
-  path = []; matchedRecipe = null; pending = null; flyers = [];
-  smashMode = false;
-  $('btnSmash').classList.remove('active');
+  path = []; matchedRecipe = null; swapReady = false;
+  pending = null; flyers = []; ascenders = [];
   fillBoard();
   showIntro();
 }
@@ -654,7 +654,9 @@ function beginPlay() {
   state = 'play';
   $('overlay').classList.add('hidden');
   updateHud();
-  toast(level.endless ? 'THE FORGE HUNGERS' : 'DRAG TO BIND · GOLD GLINTS = A RECIPE LIES READY', 2800);
+  toast(level.endless ? 'THE FORGE HUNGERS'
+    : levelIndex === 0 ? 'DRAG TO BIND A RECIPE · DRAG JUST 2 TILES TO SWAP THEM'
+    : 'GOLD GLINTS = A RECIPE LIES READY · 2-TILE DRAG = SWAP', 3200);
 }
 
 function winLevel() {
@@ -810,8 +812,10 @@ function openGrimoire() {
   const legend = document.createElement('div');
   legend.className = 'legend';
   legend.innerHTML = 'EMBER · DROP · LEAF · ORE FALL FROM THE SKY. EVERYTHING ELSE, YOU FORGE.<br>' +
+    'DRAG JUST TWO MISMATCHED TILES TO SWAP THEM (COSTS 1 MOVE).<br>' +
     'GOLD GLINTS MARK A RECIPE LYING CONNECTED. STEAM RISES.<br>' +
-    'EVERY FUSE INHALES ITS ROWS TOWARD THE PRODUCT — HERD TILES BY CHOOSING WHERE YOU FORGE.';
+    'EVERY FUSE INHALES ITS ROWS TOWARD THE PRODUCT — HERD TILES BY CHOOSING WHERE YOU FORGE.<br>' +
+    'TIER-3 WONDERS ASCEND ON THEIR OWN, BLESSING YOU WITH BONUS POINTS.';
   list.appendChild(legend);
   for (const r of RECIPES) list.appendChild(recipeRowEl(r, !level.recipes.includes(r.out)));
   $('grimoire').classList.remove('hidden');
@@ -836,18 +840,49 @@ function pathItems() { return path.map(p => grid[p.r][p.c].item); }
 function evaluatePath() {
   matchedRecipe = null;
   pathViable = true;
+  swapReady = false;
   if (path.length === 0) return;
   const items = pathItems();
   matchedRecipe = matchRecipe(items);
   pathViable = viablePrefix(items);
+  swapReady = !matchedRecipe && items.length === 2 && items[0] !== items[1];
+}
+
+/* drag two mismatched tiles -> they trade places (costs 1 move) */
+function trySwap(a, b) {
+  const ta = grid[a.r][a.c], tb = grid[b.r][b.c];
+  if (!ta || !tb) return;
+  if (ta.item === tb.item) {
+    SFX.fail();
+    ta.scale = tb.scale = 0.85;
+    toast('SWAPPING LIKE FOR LIKE GAINS NOTHING');
+    return;
+  }
+  grid[a.r][a.c] = tb;
+  grid[b.r][b.c] = ta;
+  // start each tile drawn at its old cell and let the physics ease it home
+  ta.dx += (a.c - b.c) * CELL; ta.dy += (a.r - b.r) * CELL;
+  tb.dx += (b.c - a.c) * CELL; tb.dy += (b.r - a.r) * CELL;
+  ta.vy = tb.vy = 0;
+  ta.settled = tb.settled = false;
+  SFX.swap();
+  buzz(20);
+  glowDirty = true;
+  spendMove();
+  floaters.push({
+    x: (a.c + b.c) / 2 * CELL + CELL / 2, y: (a.r + b.r) / 2 * CELL + CELL / 2,
+    life: 0.9, text: 'SWAP -1', color: '#29ADFF',
+  });
+  checkEnd();
 }
 
 function commitPath() {
   const done = path.slice();
   const recipe = matchedRecipe;
-  path = []; matchedRecipe = null; pathViable = true;
+  path = []; matchedRecipe = null; pathViable = true; swapReady = false;
   if (done.length < 2) return;
   if (!recipe) {
+    if (done.length === 2) { trySwap(done[0], done[1]); return; }
     SFX.fail();
     buzz(60);
     for (const p of done) { const t = grid[p.r][p.c]; if (t) t.scale = 0.85; }
@@ -882,6 +917,7 @@ function resolveFuse() {
   const item = ITEMS[out];
   const tile = newTile(out, 0);
   tile.scale = 1.9;
+  if (item.tier >= 3) tile.ascendAt = performance.now() + 3500;
   grid[r][c] = tile;
   burst(c * CELL + CELL / 2, r * CELL + CELL / 2, item.color, 8 + item.tier * 8);
   burst(c * CELL + CELL / 2, r * CELL + CELL / 2, '#FFF1E8', 4 + item.tier * 3);
@@ -921,40 +957,23 @@ function resolveFuse() {
   checkEnd();
 }
 
-function smashTile(r, c) {
+/* tier-3 creations are terminal: they linger, then ASCEND off the
+   board in a shower of sparks — bonus points, and space reclaimed */
+function launchAscension(r, c) {
   const t = grid[r][c];
-  if (!t) return;
   grid[r][c] = null;
-  burst(c * CELL + CELL / 2, r * CELL + CELL / 2, ITEMS[t.item].color, 10);
-  SFX.smash();
-  buzz(40);
-  spendMove();
-  smashMode = false;
-  $('btnSmash').classList.remove('active');
+  ascenders.push({ item: t.item, x: c * CELL + PAD + t.dx, y: r * CELL + PAD + t.dy, vy: -26 });
+  const bonus = 500;
+  score += bonus;
+  floaters.push({ x: c * CELL + CELL / 2, y: r * CELL, life: 1.6, text: ITEMS[t.item].name + ' ASCENDS +' + bonus, color: ITEMS[t.item].color });
+  if (level.endless) {
+    moves += 2;
+    floaters.push({ x: c * CELL + CELL / 2, y: r * CELL + CELL, life: 1.3, text: '+2 MOVES', color: '#00E436' });
+  }
+  SFX.ascend();
+  buzz([20, 30, 50]);
   applyGravity();
-  checkEnd();
-}
-
-function stirBoard() {
-  const items = [];
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) if (grid[r][c]) items.push(grid[r][c].item);
-  for (let i = items.length - 1; i > 0; i--) {
-    const j = (Math.random() * (i + 1)) | 0;
-    [items[i], items[j]] = [items[j], items[i]];
-  }
-  let k = 0;
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
-    if (grid[r][c]) {
-      grid[r][c] = newTile(items[k++], 0);
-      grid[r][c].scale = 0.5;
-    }
-  }
-  SFX.stir();
-  buzz(30);
-  glowDirty = true;
-  spendMove();
-  toast('THE CAULDRON CHURNS...');
-  checkEnd();
+  updateHud();
 }
 
 /* ---------------- particles & juice ---------------- */
@@ -986,7 +1005,6 @@ canvas.addEventListener('pointerdown', (e) => {
   ac();
   const cell = cellFromEvent(e);
   if (!cell || !grid[cell.r][cell.c] || !grid[cell.r][cell.c].settled) return;
-  if (smashMode) { smashTile(cell.r, cell.c); return; }
   canvas.setPointerCapture(e.pointerId);
   dragging = true;
   path = [{ r: cell.r, c: cell.c }];
@@ -1032,7 +1050,7 @@ function endDrag() {
   commitPath();
 }
 canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', () => { dragging = false; path = []; matchedRecipe = null; });
+canvas.addEventListener('pointercancel', () => { dragging = false; path = []; matchedRecipe = null; swapReady = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
@@ -1040,17 +1058,6 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 $('btnBook').addEventListener('click', () => { ac(); openGrimoire(); });
 $('btnCloseBook').addEventListener('click', () => $('grimoire').classList.add('hidden'));
 $('grimoire').addEventListener('click', (e) => { if (e.target === $('grimoire')) $('grimoire').classList.add('hidden'); });
-$('btnStir').addEventListener('click', () => {
-  if (state !== 'play' || pending || moves <= 0) return;
-  ac(); stirBoard();
-});
-$('btnSmash').addEventListener('click', () => {
-  if (state !== 'play' || pending || moves <= 0) return;
-  ac();
-  smashMode = !smashMode;
-  $('btnSmash').classList.toggle('active', smashMode);
-  toast(smashMode ? 'TAP A TILE TO SMASH IT (COSTS 1 MOVE)' : '');
-});
 
 /* ---------------- render / update loop ---------------- */
 let lastT = performance.now();
@@ -1070,7 +1077,7 @@ function update(dt) {
     } else if (t.dy > 0) {
       t.dy -= (140 + t.dy * 7) * dt;
       if (t.dy <= 0) t.dy = 0;
-      else if (Math.random() < dt * 6) {
+      else if (t.item === 'steam' && Math.random() < dt * 6) {
         particles.push({
           x: c * CELL + 8 + Math.random() * (CELL - 16), y: r * CELL + PAD + t.dy,
           vx: (Math.random() - 0.5) * 20, vy: -45, life: 0.35, color: '#FFF1E8', size: 2,
@@ -1089,6 +1096,29 @@ function update(dt) {
     }
   }
   updateBuoyancy(dt);
+  // tier-3 items lift off once their time comes
+  if (state === 'play' && !pending) {
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      const t = grid[r][c];
+      if (t && t.ascendAt && performance.now() >= t.ascendAt && t.settled &&
+          !path.some(p => p.r === r && p.c === c)) {
+        launchAscension(r, c);
+      }
+    }
+  }
+  for (let i = ascenders.length - 1; i >= 0; i--) {
+    const a = ascenders[i];
+    a.vy -= 340 * dt;
+    a.y += a.vy * dt;
+    if (Math.random() < dt * 30) {
+      particles.push({
+        x: a.x + Math.random() * SPR, y: a.y + SPR,
+        vx: (Math.random() - 0.5) * 40, vy: 30, life: 0.5,
+        color: Math.random() < 0.5 ? '#FFEC27' : '#FFF1E8', size: 2,
+      });
+    }
+    if (a.y < -SPR - 10) ascenders.splice(i, 1);
+  }
   // kindred glow: recompute once the dust settles
   if (glowDirty && state === 'play' && allSettled()) {
     computeGlow();
@@ -1134,7 +1164,9 @@ function draw() {
 
   // selection underlay
   if (path.length > 0) {
-    const col = matchedRecipe ? '#FFEC27' : (pathViable ? '#FFF1E8' : '#FF004D');
+    const col = matchedRecipe ? '#FFEC27'
+      : (swapReady && !pathViable) ? '#29ADFF'
+      : pathViable ? '#FFF1E8' : '#FF004D';
     ctx.strokeStyle = col;
     ctx.lineWidth = 6;
     ctx.globalAlpha = 0.35;
@@ -1199,6 +1231,31 @@ function draw() {
     ctx.fillStyle = '#FFF1E8';
     ctx.fillRect(pending.c * CELL + 4, pending.r * CELL + 4, CELL - 8, CELL - 8);
     ctx.globalAlpha = 1;
+  }
+
+  // ascending tier-3 items
+  for (const a of ascenders) {
+    ctx.drawImage(ITEMS[a.item].sprite, a.x | 0, a.y | 0);
+  }
+
+  // swap indicator while dragging two mismatched tiles
+  if (swapReady && path.length === 2) {
+    const last = path[1];
+    const px = last.c * CELL + CELL / 2;
+    const py = Math.max(14, last.r * CELL - 10);
+    ctx.fillStyle = 'rgba(0,0,0,0.75)';
+    ctx.fillRect(px - 16, py - 9, 32, 18);
+    ctx.strokeStyle = '#29ADFF';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(px - 16, py - 9, 32, 18);
+    ctx.fillStyle = '#29ADFF';
+    // right-pointing arrow (top) and left-pointing arrow (bottom)
+    ctx.fillRect(px - 10, py - 5, 14, 2);
+    ctx.fillRect(px + 4, py - 6, 2, 4);
+    ctx.fillRect(px + 6, py - 5, 2, 2);
+    ctx.fillRect(px - 4, py + 3, 14, 2);
+    ctx.fillRect(px - 6, py + 2, 2, 4);
+    ctx.fillRect(px - 8, py + 3, 2, 2);
   }
 
   // product preview while dragging a matched recipe

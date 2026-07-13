@@ -17,17 +17,16 @@ deeper. Climb the recipe tree from a puff of steam all the way to the
   you touched and become the crafted item, right there on the board.
 - Crafted items stay on the grid and are **ingredients for deeper recipes**:
   `MUD + MUD + EMBER = BRICK`, `BRICK + BRICK + ELIXIR = GOLEM` …
+- Drag across just **two mismatched tiles** and they **swap places** — that's
+  how you move things around the board. A blue trail and ⇄ badge show when a
+  release will swap. Swaps cost 1 move, so rearrange with intent.
 - Each fuse costs **1 move**. Fill the level's crafting order before your
   moves run out.
 - Fuse again within a few seconds to build a **combo multiplier** (up to ×5).
-
-### Tools
-
-| Button | Effect |
-| --- | --- |
-| **TOME** | Open the grimoire and study your unlocked recipes |
-| **STIR** | Shuffle the whole board (costs 1 move) |
-| **SMASH** | Tap a tile to destroy it — clear clutter (costs 1 move) |
+- Tier-3 wonders (golem, sunglyph) are terminal: they linger a few seconds,
+  then **ascend** off the board in a shower of sparks — +500 bonus points,
+  and their space is reclaimed (+2 moves in Endless).
+- The **TOME** button opens the grimoire to study your unlocked recipes.
 
 ### The forge helps you — positioning systems
 
