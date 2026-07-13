@@ -29,6 +29,25 @@ deeper. Climb the recipe tree from a puff of steam all the way to the
 | **STIR** | Shuffle the whole board (costs 1 move) |
 | **SMASH** | Tap a tile to destroy it — clear clutter (costs 1 move) |
 
+### The forge helps you — positioning systems
+
+Getting ingredients *adjacent* is the whole puzzle, so the board itself
+conspires with you (no extra buttons, it's all in the physics):
+
+- ✨ **Kindred Glow** — when a complete recipe already lies connected on the
+  board, its tiles shimmer with gold glints. You never have to squint for a
+  valid bind; you just have to decide if it's the *right* one to take.
+- 🌬️ **The Sky Listens** — new tiles aren't purely random: the grimoire
+  whispers to the sky, and falling elements are biased toward landing next to
+  their recipe partners.
+- ☁️ **Steam Rises** — steam is buoyant and bubbles to the top of its column.
+  Predictable stratification: when you need an elixir, you always know the
+  steam is waiting up top — build toward it.
+- 🌀 **Forge Undertow** — every fuse *inhales*: the rows that lost
+  ingredients compact horizontally toward the product. Fusing is itself a
+  positioning tool — herd two distant partners together by choosing where
+  you place a fuse between them.
+
 ### The recipe tree
 
 ```

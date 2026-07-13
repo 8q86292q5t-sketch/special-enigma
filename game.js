@@ -389,6 +389,7 @@ function persist() {
 
 /* ---------------- helpers ---------------- */
 const $ = (id) => document.getElementById(id);
+const DIRS = [[0, 1], [0, -1], [1, 0], [-1, 0]];
 function randBase() { return BASE_POOL[(Math.random() * BASE_POOL.length) | 0]; }
 function recipeFor(id) { return RECIPES.find(r => r.out === id); }
 function unlockedRecipes() { return RECIPES.filter(r => level.recipes.includes(r.out)); }
@@ -412,7 +413,47 @@ function viablePrefix(itemIds) {
 }
 
 function newTile(item, fallFrom) {
-  return { id: nextTileId++, item, dy: fallFrom, vy: 0, scale: 1, settled: fallFrom === 0 };
+  return { id: nextTileId++, item, dy: fallFrom, dx: 0, vy: 0, scale: 1, settled: fallFrom === 0 };
+}
+
+/* remove one occurrence of `item` from `arr`; null if absent */
+function removeOne(arr, item) {
+  const i = arr.indexOf(item);
+  if (i < 0) return null;
+  const cp = arr.slice();
+  cp.splice(i, 1);
+  return cp;
+}
+
+/* do items a and b appear together in some unlocked recipe? */
+function pairsWith(a, b) {
+  return unlockedRecipes().some(rec => {
+    const rest = removeOne(rec.ins, a);
+    return !!rest && rest.includes(b);
+  });
+}
+
+/* THE SKY LISTENS — new tiles are weighted toward landing
+   next to their recipe partners already on the board */
+function chooseSpawn(r, c) {
+  const weights = BASE_POOL.map(item => {
+    let s = 0;
+    for (const [dr, dc] of DIRS) {
+      const rr = r + dr, cc = c + dc;
+      if (rr < 0 || rr >= ROWS || cc < 0 || cc >= COLS) continue;
+      const t = grid[rr] && grid[rr][cc];
+      if (t && t.item && pairsWith(item, t.item)) s++;
+    }
+    return 1 + 1.5 * s;
+  });
+  let total = 0;
+  for (const w of weights) total += w;
+  let roll = Math.random() * total;
+  for (let i = 0; i < weights.length; i++) {
+    roll -= weights[i];
+    if (roll <= 0) return BASE_POOL[i];
+  }
+  return BASE_POOL[BASE_POOL.length - 1];
 }
 
 function fillBoard() {
@@ -420,12 +461,15 @@ function fillBoard() {
   for (let r = 0; r < ROWS; r++) {
     grid.push([]);
     for (let c = 0; c < COLS; c++) {
-      grid[r].push(newTile(randBase(), -(ROWS - r + 1 + Math.random() * 2) * CELL));
+      grid[r].push(newTile(chooseSpawn(r, c), -(ROWS - r + 1 + Math.random() * 2) * CELL));
     }
   }
+  glowDirty = true;
 }
 
 function applyGravity() {
+  // pass 1: drop survivors
+  const spawnSlots = [];
   for (let c = 0; c < COLS; c++) {
     const stack = [];
     for (let r = ROWS - 1; r >= 0; r--) if (grid[r][c]) stack.push({ tile: grid[r][c], from: r });
@@ -436,11 +480,112 @@ function applyGravity() {
         if (from !== r) { tile.dy += (from - r) * CELL; tile.settled = false; }
         grid[r][c] = tile;
       } else {
-        const above = idx - stack.length;
-        grid[r][c] = newTile(randBase(), -(r + 1) * CELL - above * 10 - (1 + Math.random()) * CELL);
+        grid[r][c] = null;
+        spawnSlots.push({ r, c, above: idx - stack.length });
       }
     }
   }
+  // pass 2: fill empties bottom-up so the sky can hear the neighbours
+  spawnSlots.sort((a, b) => b.r - a.r);
+  for (const s of spawnSlots) {
+    grid[s.r][s.c] = newTile(chooseSpawn(s.r, s.c),
+      -(s.r + 1) * CELL - s.above * 10 - (1 + Math.random()) * CELL);
+  }
+  glowDirty = true;
+}
+
+/* STEAM RISES — buoyancy is continuous: settled steam bubbles up
+   one row at a time through whatever sits above it */
+let bubbleTimer = 0;
+function updateBuoyancy(dt) {
+  bubbleTimer -= dt;
+  if (bubbleTimer > 0 || state !== 'play' || pending || dragging || path.length > 0) return;
+  bubbleTimer = 0.16;
+  for (let c = 0; c < COLS; c++) for (let r = 1; r < ROWS; r++) {
+    const t = grid[r][c], u = grid[r - 1][c];
+    if (t && u && t.item === 'steam' && u.item !== 'steam' && t.settled && u.settled) {
+      grid[r - 1][c] = t; grid[r][c] = u;
+      t.dy += CELL;        // steam drawn at old spot, eases up
+      u.dy -= CELL; u.vy = 0; // displaced tile falls into steam's place
+      t.settled = u.settled = false;
+      glowDirty = true;
+    }
+  }
+}
+
+/* FORGE UNDERTOW — a fuse inhales: rows that lost ingredients
+   compact horizontally toward the product's column */
+function undertow(rows, tc) {
+  let moved = false;
+  for (const r of rows) {
+    let write = tc - 1;
+    for (let c = tc - 1; c >= 0; c--) {
+      const t = grid[r][c];
+      if (!t) continue;
+      if (c !== write) {
+        grid[r][write] = t; grid[r][c] = null;
+        t.dx += (c - write) * CELL; t.settled = false; moved = true;
+      }
+      write--;
+    }
+    write = tc + 1;
+    for (let c = tc + 1; c < COLS; c++) {
+      const t = grid[r][c];
+      if (!t) continue;
+      if (c !== write) {
+        grid[r][write] = t; grid[r][c] = null;
+        t.dx += (c - write) * CELL; t.settled = false; moved = true;
+      }
+      write++;
+    }
+  }
+  if (moved) tone(560, 0.1, { type: 'triangle', vol: 0.06, slide: -330 });
+}
+
+/* KINDRED GLOW — find a connected, dragable path on the board for
+   each unlocked recipe; those tiles shimmer */
+let glowCells = new Set();
+let glowDirty = true;
+
+function dfsExtend(pathCells, rest) {
+  if (rest.length === 0) return pathCells;
+  const last = pathCells[pathCells.length - 1];
+  for (const [dr, dc] of DIRS) {
+    const r = last.r + dr, c = last.c + dc;
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) continue;
+    if (pathCells.some(p => p.r === r && p.c === c)) continue;
+    const t = grid[r][c];
+    if (!t) continue;
+    const rest2 = removeOne(rest, t.item);
+    if (!rest2) continue;
+    const res = dfsExtend(pathCells.concat([{ r, c }]), rest2);
+    if (res) return res;
+  }
+  return null;
+}
+
+function computeGlow() {
+  glowCells = new Set();
+  for (const rec of unlockedRecipes()) {
+    let found = null;
+    for (let r = 0; r < ROWS && !found; r++) for (let c = 0; c < COLS && !found; c++) {
+      const t = grid[r][c];
+      if (!t) continue;
+      const rest = removeOne(rec.ins, t.item);
+      if (!rest) continue;
+      found = dfsExtend([{ r, c }], rest);
+    }
+    if (found) for (const p of found) glowCells.add(p.r + ',' + p.c);
+  }
+}
+
+function allSettled() {
+  if (pending || flyers.length) return false;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const t = grid[r][c];
+    if (!t || !t.settled) return false;
+  }
+  return true;
 }
 
 /* ---------------- level flow ---------------- */
@@ -509,7 +654,7 @@ function beginPlay() {
   state = 'play';
   $('overlay').classList.add('hidden');
   updateHud();
-  toast(level.endless ? 'THE FORGE HUNGERS' : 'DRAG TILES TO BIND A RECIPE');
+  toast(level.endless ? 'THE FORGE HUNGERS' : 'DRAG TO BIND · GOLD GLINTS = A RECIPE LIES READY', 2800);
 }
 
 function winLevel() {
@@ -664,7 +809,9 @@ function openGrimoire() {
   list.innerHTML = '';
   const legend = document.createElement('div');
   legend.className = 'legend';
-  legend.textContent = 'EMBER · DROP · LEAF · ORE FALL FROM THE SKY. EVERYTHING ELSE, YOU FORGE.';
+  legend.innerHTML = 'EMBER · DROP · LEAF · ORE FALL FROM THE SKY. EVERYTHING ELSE, YOU FORGE.<br>' +
+    'GOLD GLINTS MARK A RECIPE LYING CONNECTED. STEAM RISES.<br>' +
+    'EVERY FUSE INHALES ITS ROWS TOWARD THE PRODUCT — HERD TILES BY CHOOSING WHERE YOU FORGE.';
   list.appendChild(legend);
   for (const r of RECIPES) list.appendChild(recipeRowEl(r, !level.recipes.includes(r.out)));
   $('grimoire').classList.remove('hidden');
@@ -722,13 +869,14 @@ function commitPath() {
     grid[p.r][p.c] = null;
   }
   grid[target.r][target.c] = null;
-  pending = { r: target.r, c: target.c, out: recipe.out, timer: 0.14 };
+  const rows = [...new Set(done.map(p => p.r))];
+  pending = { r: target.r, c: target.c, out: recipe.out, timer: 0.14, rows };
   spendMove();
   SFX.match();
 }
 
 function resolveFuse() {
-  const { r, c, out } = pending;
+  const { r, c, out, rows } = pending;
   pending = null;
   flyers = [];
   const item = ITEMS[out];
@@ -767,6 +915,7 @@ function resolveFuse() {
   }
   if (level.goals && out in goalProgress) goalProgress[out]++;
 
+  undertow(rows, c);
   applyGravity();
   updateHud();
   checkEnd();
@@ -802,6 +951,7 @@ function stirBoard() {
   }
   SFX.stir();
   buzz(30);
+  glowDirty = true;
   spendMove();
   toast('THE CAULDRON CHURNS...');
   checkEnd();
@@ -906,26 +1056,43 @@ $('btnSmash').addEventListener('click', () => {
 let lastT = performance.now();
 
 function update(dt) {
-  // tiles fall
+  // tile physics: fall (dy<0), buoyant rise (dy>0), sideways undertow (dx)
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     const t = grid[r][c];
     if (!t) continue;
     if (t.dy < 0) {
-      t.settled = false;
       t.vy += 1400 * dt;
       t.dy += t.vy * dt;
       if (t.dy >= 0) {
-        t.dy = 0;
-        if (t.vy > 220) { t.vy = -t.vy * 0.25; SFX.land(); }
-        else { t.vy = 0; t.settled = true; }
+        if (t.vy > 260) { t.dy = -1; t.vy = -t.vy * 0.22; SFX.land(); }
+        else { t.dy = 0; t.vy = 0; }
       }
-    } else if (!t.settled) {
-      t.settled = true;
+    } else if (t.dy > 0) {
+      t.dy -= (140 + t.dy * 7) * dt;
+      if (t.dy <= 0) t.dy = 0;
+      else if (Math.random() < dt * 6) {
+        particles.push({
+          x: c * CELL + 8 + Math.random() * (CELL - 16), y: r * CELL + PAD + t.dy,
+          vx: (Math.random() - 0.5) * 20, vy: -45, life: 0.35, color: '#FFF1E8', size: 2,
+        });
+      }
     }
+    if (t.dx !== 0) {
+      const step = Math.max(220, Math.abs(t.dx) * 10) * dt;
+      if (Math.abs(t.dx) <= step) t.dx = 0;
+      else t.dx -= Math.sign(t.dx) * step;
+    }
+    t.settled = t.dy === 0 && t.dx === 0;
     if (t.scale !== 1) {
       t.scale += (1 - t.scale) * Math.min(1, dt * 14);
       if (Math.abs(t.scale - 1) < 0.02) t.scale = 1;
     }
+  }
+  updateBuoyancy(dt);
+  // kindred glow: recompute once the dust settles
+  if (glowDirty && state === 'play' && allSettled()) {
+    computeGlow();
+    glowDirty = false;
   }
   // flyers
   for (const f of flyers) f.t = Math.min(1, f.t + dt / 0.14);
@@ -987,16 +1154,17 @@ function draw() {
   }
 
   // tiles
+  const now = performance.now();
   for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
     const t = grid[r][c];
     if (!t) continue;
     const item = ITEMS[t.item];
-    const x = c * CELL + PAD, y = r * CELL + PAD + t.dy;
+    const x = c * CELL + PAD + t.dx, y = r * CELL + PAD + t.dy;
     if (item.tier >= 3) {
-      const pulse = 0.25 + 0.15 * Math.sin(performance.now() / 200);
+      const pulse = 0.25 + 0.15 * Math.sin(now / 200);
       ctx.globalAlpha = pulse;
       ctx.fillStyle = item.color;
-      ctx.fillRect(c * CELL + 2, r * CELL + 2 + t.dy, CELL - 4, CELL - 4);
+      ctx.fillRect(c * CELL + 2 + t.dx, r * CELL + 2 + t.dy, CELL - 4, CELL - 4);
       ctx.globalAlpha = 1;
     }
     if (t.scale === 1) {
@@ -1004,6 +1172,15 @@ function draw() {
     } else {
       const s = SPR * t.scale;
       ctx.drawImage(item.sprite, x + (SPR - s) / 2, y + (SPR - s) / 2, s, s);
+    }
+    // kindred glow: a completed recipe lies connected through here
+    if (!glowDirty && t.settled && path.length === 0 && glowCells.has(r + ',' + c)) {
+      const a = 0.35 + 0.35 * Math.sin(now / 170 + r * 7 + c * 13);
+      ctx.globalAlpha = Math.max(0, a);
+      ctx.fillStyle = '#FFEC27';
+      ctx.fillRect(c * CELL + 4, r * CELL + 4, 4, 4);
+      ctx.fillRect(c * CELL + CELL - 8, r * CELL + CELL - 8, 4, 4);
+      ctx.globalAlpha = 1;
     }
   }
 
